@@ -34,7 +34,7 @@ public class OmniWheelsTest {
 
         imu = hwMap.get(IMU.class,"imu");
 
-        //setting up contror hub orientation
+        //setting up contror hub orientationeer
         RevHubOrientationOnRobot Revorientation = new RevHubOrientationOnRobot(
                 RevHubOrientationOnRobot.LogoFacingDirection.RIGHT,
                 RevHubOrientationOnRobot.UsbFacingDirection.UP);
@@ -51,7 +51,7 @@ public class OmniWheelsTest {
 
         //This are the max values
         double maxPower = 1.0;
-        double maxSpeed = 0.5; //You can control the speed with this one
+        double maxSpeed = 1.0; //You can control the speed with this one
 
         //cheks who has highest power
         maxPower = Math.max(maxPower, Math.abs(frontLeftPower));

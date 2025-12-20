@@ -1,8 +1,9 @@
-package servoTests;
+package org.firstinspires.ftc.teamcode.servoTests;
 
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
-
+@Disabled
 @TeleOp
 public class servoOpMode extends OpMode {
 
@@ -17,20 +18,20 @@ public class servoOpMode extends OpMode {
     public void loop() {
 
         if (gamepad1.a) {
-        bench.setServoRot0(1.0);
-        bench.setServoRot1(1.0);
+        bench.setServoRot2(1.0);
+        bench.setServoRot3(1.0);
     }
         else {
-            bench.setServoRot0(0);
-            bench.setServoRot1(0);
+            bench.setServoRot2(0);
+            bench.setServoRot3(0);
         }
         if (gamepad1.b) {
-            bench.setServoRot0(-1.0);
-            bench.setServoRot1(-1.0);
+            bench.setServoRot2(-1.0);
+            bench.setServoRot3(-1.0);
         }
         else  {
-            bench.setServoRot0(0);
-            bench.setServoRot1(0);
+            bench.setServoRot2(0);
+            bench.setServoRot3(0);
         }
         }
 }
