@@ -60,7 +60,7 @@ public class omniWheelsFieldOrientation extends OpMode {
 
         //PosServo ball kicker
         if (gamepad1.y) {
-            bench.setServo0(1);
+            bench.setServo0(0.3);
         }
         if (gamepad1.x) {
             bench.setServo0(0);
