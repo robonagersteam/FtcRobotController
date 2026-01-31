@@ -10,7 +10,9 @@ public class servoExample {
     private CRServo servoRot3;
     private Servo servo0;
     private CRServo servoRot1;
-    private CRServo servoRot4;
+    private Servo servo4;
+
+    private  CRServo servoRot5;
 
 
     public void init(HardwareMap hwMap) {
@@ -20,7 +22,7 @@ public class servoExample {
         servoRot3 = hwMap.get(CRServo.class, "servo_rot_three");
         servo0 = hwMap.get(Servo.class,"servo_zero");
         servoRot1 = hwMap.get(CRServo.class,"servo_rot_one");
-        servoRot4 = hwMap.get(CRServo.class,"servo_rot_four");
+        servo4 = hwMap.get(Servo.class,"servo_four");
     }
     // ball spinner
     public void setServoRot2(double power) {
@@ -29,6 +31,9 @@ public class servoExample {
     public void setServoRot3(double power) {
         servoRot3.setPower(power);
     }
+
+
+
     //ball kicker
     public void setServo0(double position) {
         servo0.setPosition(position);
@@ -40,7 +45,7 @@ public class servoExample {
     }
 
     //throw angle on the top
-    public void setServoRot4(double power) {
-        servoRot4.setPower(power);
+    public void setServo4(double position) {
+        servo4.setPosition(position);
     }
 }
