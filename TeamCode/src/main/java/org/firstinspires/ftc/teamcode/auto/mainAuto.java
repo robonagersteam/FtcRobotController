@@ -77,7 +77,6 @@ public class mainAuto extends OpMode {
                     strafe = 0;
                     rotate = 0;
                     Lancer.setLauncherPower(1);
-                    wait(1);
                     bench.setServo0(0.3);
 
                     if (runtime.seconds() >= 0.5) {
