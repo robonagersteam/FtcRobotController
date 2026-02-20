@@ -2,18 +2,23 @@ package org.firstinspires.ftc.teamcode.movement;
 
 import android.graphics.Color;
 
+import com.qualcomm.hardware.limelightvision.LLResult;
+import com.qualcomm.hardware.limelightvision.Limelight3A;
+import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DistanceSensor;
+import com.qualcomm.robotcore.hardware.IMU;
 import com.qualcomm.robotcore.hardware.NormalizedColorSensor;
 import com.qualcomm.robotcore.hardware.NormalizedRGBA;
 import com.qualcomm.robotcore.hardware.SwitchableLight;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
-import org.firstinspires.ftc.robotcore.external.hardware.camera.BuiltinCameraDirection;
-import org.firstinspires.ftc.robotcore.external.hardware.camera.WebcamName;
+import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
+import org.firstinspires.ftc.robotcore.external.navigation.Pose3D;
+import org.firstinspires.ftc.robotcore.external.navigation.YawPitchRollAngles;
 import org.firstinspires.ftc.teamcode.mechanics.ballIntake;
 import org.firstinspires.ftc.teamcode.mechanics.ballLancer;
 import org.firstinspires.ftc.teamcode.servoTests.servoExample;
@@ -39,6 +44,7 @@ public class mainTeleOp extends OpMode {
     double RtSpeed;
     double TopAngle;
     double distance_cm = 0;
+    double distance = 0;
 
     int colorPatern;
 
@@ -49,10 +55,9 @@ public class mainTeleOp extends OpMode {
     private final float[] hsvValues = new float[3];
     private float gain = 2;
 
+    private Limelight3A limelight;
 
-    private static final boolean USE_WEBCAM = true;
-    private AprilTagProcessor aprilTag;
-    private VisionPortal visionPortal;
+    private IMU imu;
 
     // --- AprilTag Tracking ---
     private static final double KP_TRACKING = 0.005; // Proportional gain for tracking
@@ -150,7 +155,6 @@ public class mainTeleOp extends OpMode {
         boolean bCurrentlyPressed = gamepad1.b;
         boolean rightStickButtonCurrentlyPressed = gamepad1.right_stick_button;
 
-        double trackingPower = processAprilTags();
 
         // --- Color Sensor Logic ---
         NormalizedRGBA colors = colorSensor.getNormalizedColors();
@@ -333,20 +337,43 @@ public class mainTeleOp extends OpMode {
             }
         }
 
+        //limelight
+        double trackingPower = 0.0;
+        YawPitchRollAngles orientation = imu.getRobotYawPitchRollAngles();
+        limelight.updateRobotOrientation(orientation.getYaw(AngleUnit.DEGREES));
+        LLResult llResult = limelight.getLatestResult();
+        if (llResult !=null && llResult.isValid()) {
+            Pose3D botpose = llResult.getBotpose_MT2();
+            if (botpose != null) {
+                double tx = llResult.getTx();
+                trackingPower = tx * KP_TRACKING;
+                distance = getDistance(llResult.getTa());
+                telemetry.addData("Distance", distance);
+                telemetry.addData("Tx", llResult.getTx());
+                telemetry.addData("Ty", llResult.getTy());
+                telemetry.addData("Ta", llResult.getTa());
+                telemetry.addData("BotPose", botpose.toString());
+                telemetry.addData("Yaw" , botpose.getOrientation().getYaw(AngleUnit.DEGREES));
+                telemetry.addData("Distance (cm)", distance_cm);
+            }
+        }
+
+
+
         //distance measure
-        if (distance_cm > 22 && distance_cm < 88) {
+        if (distance > 22 && distance < 88) {
             RtSpeed = 0.5;
             TopAngle = 0.8;
             bench.setServo4(TopAngle);
-        } else if (distance_cm > 88 && distance_cm < 116) {
+        } else if (distance > 88 && distance < 116) {
             RtSpeed = 0.525;
             TopAngle = 0.65;
             bench.setServo4(TopAngle);
-        } else if (distance_cm > 116 && distance_cm < 152) {
+        } else if (distance > 116 && distance < 152) {
             RtSpeed = 0.55;
             TopAngle = 0.5;
             bench.setServo4(TopAngle);
-        } else if (distance_cm > 152 && distance_cm < 193) {
+        } else if (distance > 152 && distance < 193) {
             RtSpeed = 0.6;
             TopAngle = 0.5;
             bench.setServo4(TopAngle);
@@ -515,97 +542,22 @@ public class mainTeleOp extends OpMode {
 
         telemetry.update();
     }
+    public double getDistance(double ta) {
+        double scale = 30665.95;
+        double distance = (scale / ta);
+        return distance;
+    }
 
     private void initAprilTag() {
+        limelight = hardwareMap.get(Limelight3A.class, "limelight");
+        limelight.pipelineSwitch(8);
+        limelight.start();
+        imu = hardwareMap.get(IMU.class, "imu");
 
-        // Create the AprilTag processor the easy way.
-        aprilTag = AprilTagProcessor.easyCreateWithDefaults();
+        RevHubOrientationOnRobot Revorientation = new RevHubOrientationOnRobot(
+                RevHubOrientationOnRobot.LogoFacingDirection.RIGHT,
+                RevHubOrientationOnRobot.UsbFacingDirection.UP);
+        imu.initialize(new IMU.Parameters(Revorientation));
+    }
 
-        // Create the vision portal the easy way.
-        if (USE_WEBCAM) {
-            visionPortal = VisionPortal.easyCreateWithDefaults(
-                    hardwareMap.get(WebcamName.class, "Webcam 1"), aprilTag);
-        } else {
-            visionPortal = VisionPortal.easyCreateWithDefaults(
-                    BuiltinCameraDirection.BACK, aprilTag);
-        }
-
-    }   // end method initAprilTag()
-
-    /**
-     * Add telemetry about AprilTag detections.
-     * Displays X, Y, Z coordinates and distance from the AprilTag in centimeters.
-     */
-    private double processAprilTags() {
-        List<AprilTagDetection> currentDetections = aprilTag.getDetections();
-        telemetry.addData("# AprilTags Detected", currentDetections.size());
-
-        double servoPower = 0;
-        boolean targetFound = false;
-
-        if (currentDetections.isEmpty()) {
-            distance_cm = 0;
-        } else {
-            for (AprilTagDetection detection : currentDetections) {
-                if (detection.metadata != null) {
-                    if (TARGET_APRILTAG_ID == -1 || detection.id == TARGET_APRILTAG_ID) {
-                        if (!targetFound) { // Track the first valid target
-                            targetFound = true;
-                            // Calculate the error from the center of the camera view
-                            double error = detection.center.x - (CAMERA_WIDTH / 2.0);
-                            // Apply proportional control
-                            servoPower = -error * KP_TRACKING;
-                            // Clamp the servo power
-                            servoPower = Math.max(-1.0, Math.min(1.0, servoPower));
-                        }
-                    }
-
-                    telemetry.addLine(String.format("\n==== (ID %d) %s", detection.id, detection.metadata.name));
-
-                    double x_inches = detection.ftcPose.x;
-                    double y_inches = detection.ftcPose.y;
-                    double z_inches = detection.ftcPose.z;
-
-                    double x_cm = x_inches * 2.54;
-                    double y_cm = y_inches * 2.54;
-                    double z_cm = z_inches * 2.54;
-
-                    double distance_inches = Math.sqrt(x_inches * x_inches + y_inches * y_inches + z_inches * z_inches);
-                    distance_cm = distance_inches * 2.54;
-
-                    telemetry.addLine(String.format("X: %6.1f cm (Right)", x_cm));
-                    telemetry.addLine(String.format("Y: %6.1f cm (Forward)", y_cm));
-                    telemetry.addLine(String.format("Z: %6.1f cm (Up)", z_cm));
-                    telemetry.addLine(String.format("Distance: %6.1f cm", distance_cm));
-                    telemetry.addLine(String.format("Range (Y): %6.1f cm", detection.ftcPose.range * 2.54));
-                    telemetry.addLine(String.format("Pitch: %6.1f deg", detection.ftcPose.pitch));
-                    telemetry.addLine(String.format("Roll: %6.1f deg", detection.ftcPose.roll));
-                    telemetry.addLine(String.format("Yaw: %6.1f deg", detection.ftcPose.yaw));
-
-                } else {
-                    telemetry.addLine(String.format("\n==== (ID %d) Unknown", detection.id));
-                    telemetry.addLine(String.format("Center %6.0f %6.0f   (pixels)", detection.center.x, detection.center.y));
-                }
-            }
-        }
-
-        if (!targetFound) {
-            servoPower = 0; // Stop servo if no target is found
-        }
-        telemetry.addData("Servo Power", servoPower);
-
-        if (currentDetections.isEmpty()) {
-            telemetry.addLine("\nNo AprilTags detected. Make sure:");
-            telemetry.addLine("1. Webcam is connected and configured as 'Webcam 1'");
-            telemetry.addLine("2. AprilTag is visible in camera view");
-            telemetry.addLine("3. Lighting is adequate");
-        } else {
-            telemetry.addLine("\nkey:");
-            telemetry.addLine("X = Right (+) / Left (-) distance (cm)");
-            telemetry.addLine("Y = Forward (+) / Backward (-) distance (cm)");
-            telemetry.addLine("Z = Up (+) / Down (-) distance (cm)");
-            telemetry.addLine("Distance = 3D distance from camera to tag (cm)");
-        }
-        return servoPower;
-    }   // end method telemetryAprilTag()
 }
