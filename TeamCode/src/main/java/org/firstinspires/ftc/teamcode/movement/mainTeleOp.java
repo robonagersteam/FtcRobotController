@@ -24,7 +24,7 @@ import org.firstinspires.ftc.vision.apriltag.AprilTagProcessor;
 import java.util.List;
 
 @TeleOp(name = "mainTeleOp")
-public class omniWheelsFieldOrientation extends OpMode {
+public class mainTeleOp extends OpMode {
     OmniWheelsTest drive = new OmniWheelsTest();
     servoExample bench = new servoExample();
     ballLancer Lancer = new ballLancer();
@@ -33,6 +33,7 @@ public class omniWheelsFieldOrientation extends OpMode {
 
     private ElapsedTime runtime = new ElapsedTime();
     private ElapsedTime shootingTimer = new ElapsedTime();
+    private ElapsedTime sortDelayTimer = new ElapsedTime();
 
     double forward, strafe, rotate;
     double RtSpeed;
@@ -53,6 +54,11 @@ public class omniWheelsFieldOrientation extends OpMode {
     private AprilTagProcessor aprilTag;
     private VisionPortal visionPortal;
 
+    // --- AprilTag Tracking ---
+    private static final double KP_TRACKING = 0.005; // Proportional gain for tracking
+    private static final int TARGET_APRILTAG_ID = -1; // -1 for any tag, or a specific ID
+    private static final int CAMERA_WIDTH = 640; // Assume a 640px wide camera stream
+
     // State variables for single-press logic
     private boolean yPreviouslyPressed = false;
     private boolean aPreviouslyPressed = false;
@@ -68,8 +74,9 @@ public class omniWheelsFieldOrientation extends OpMode {
     // --- Color Sorting State ---
     private enum SortingState {
         CAPTURE_BALL,
-        WAIT_FOR_X,
-        WAIT_FOR_SPIN_FINISH
+        WAITING_TO_SPIN,
+        WAIT_FOR_SPIN_FINISH,
+        SORTING_COMPLETE
     }
     private SortingState sortingState = SortingState.CAPTURE_BALL;
     private int ballsCaptured = 0;
@@ -143,7 +150,7 @@ public class omniWheelsFieldOrientation extends OpMode {
         boolean bCurrentlyPressed = gamepad1.b;
         boolean rightStickButtonCurrentlyPressed = gamepad1.right_stick_button;
 
-        telemetryAprilTag();
+        double trackingPower = processAprilTags();
 
         // --- Color Sensor Logic ---
         NormalizedRGBA colors = colorSensor.getNormalizedColors();
@@ -154,8 +161,8 @@ public class omniWheelsFieldOrientation extends OpMode {
         float saturation = hsvValues[1];
         float value = hsvValues[2];
 
-        if (saturation > 0.3 && value > 0.05) {
-            if (hue < 30 || hue > 330) {
+        if (saturation > 0.2 && value > 0.05) { // Lowered saturation threshold for red
+            if (hue < 45 || hue > 315) { // Widened hue range for red
                 detectedColor = "Red";
             } else if (hue > 90 && hue < 150) {
                 detectedColor = "Green";
@@ -165,8 +172,6 @@ public class omniWheelsFieldOrientation extends OpMode {
                 detectedColor = "Purple";
             }
         }
-
-        
 
 
         // --- Automatic Shooting Sequence ---
@@ -181,8 +186,8 @@ public class omniWheelsFieldOrientation extends OpMode {
                     break;
 
                 case STEP_1_SPIN_TO_BALL:
-                    bench.setServoRot2(0.5);
-                    bench.setServoRot3(0.5);
+                    bench.setServoRot2(0.35);
+                    bench.setServoRot3(0.35);
                     if ("red".equalsIgnoreCase(detectedColor) && shootingTimer.seconds() >= 0.2) {
                         shootingState = ShootingState.STEP_1_CORRECTION;
                         shootingTimer.reset();
@@ -217,8 +222,8 @@ public class omniWheelsFieldOrientation extends OpMode {
                     break;
 
                 case STEP_5_SPIN_TO_BALL_2:
-                    bench.setServoRot2(0.5);
-                    bench.setServoRot3(0.5);
+                    bench.setServoRot2(0.35);
+                    bench.setServoRot3(0.35);
                     if ("red".equalsIgnoreCase(detectedColor) && shootingTimer.seconds() >= 0.2) {
                         shootingState = ShootingState.STEP_5_CORRECTION;
                         shootingTimer.reset();
@@ -253,8 +258,8 @@ public class omniWheelsFieldOrientation extends OpMode {
                     break;
 
                 case STEP_8_SPIN_TO_BALL_3:
-                    bench.setServoRot2(0.5);
-                    bench.setServoRot3(0.5);
+                    bench.setServoRot2(0.35);
+                    bench.setServoRot3(0.35);
                     if ("red".equalsIgnoreCase(detectedColor) && shootingTimer.seconds() >= 0.2) {
                         shootingState = ShootingState.STEP_8_CORRECTION;
                         shootingTimer.reset();
@@ -301,34 +306,15 @@ public class omniWheelsFieldOrientation extends OpMode {
                     ballSpinnerRunning = false;
                 }
 
-                //for testing launcer with gamepad 2
-                if (gamepad2.right_trigger > 0.5) {
-                    Lancer.setLauncherPower(RtSpeed * -1);
-                }
-                if (gamepad2.x) {
+                if ((gamepad1.x || gamepad2.x)) {
                     bench.setServoRot2(0.5);
                     bench.setServoRot3(0.5);
-                } else if (gamepad2.b) {
+                } else if ((gamepad1.b || gamepad2.b)) {
                     bench.setServoRot2(-0.5);
                     bench.setServoRot3(-0.5);
-                } else if (!ballSpinnerRunning) { // Only stop the servos if a timed spin is not in progress.
+                } else if (!ballSpinnerRunning) {
                     bench.setServoRot2(0);
                     bench.setServoRot3(0);
-                }
-
-                if (sortingState == SortingState.WAIT_FOR_X && xCurrentlyPressed && !xPreviouslyPressed && !ballSpinnerRunning) {
-                    bench.setServoRot2(0.5);
-                    bench.setServoRot3(0.5);
-                    runtime.reset();
-                    ballSpinnerRunning = true;
-                    sortingState = SortingState.WAIT_FOR_SPIN_FINISH; // Advance the state machine
-                }
-
-                if (bCurrentlyPressed && !bPreviouslyPressed && !ballSpinnerRunning) {
-                    bench.setServoRot2(-0.5);
-                    bench.setServoRot3(-0.5);
-                    runtime.reset();
-                    ballSpinnerRunning = true;
                 }
 
                 //ballkick
@@ -375,7 +361,7 @@ public class omniWheelsFieldOrientation extends OpMode {
         // Color sorting state machine
         switch (sortingState) {
             case CAPTURE_BALL:
-                if (!"None".equals(detectedColor)) {
+                if (!"None".equals(detectedColor) && !"Red".equalsIgnoreCase(detectedColor)) {
                     ballsCaptured++;
                     boolean isGreen = "Green".equals(detectedColor);
                     if (ballsCaptured == 1) {
@@ -385,20 +371,30 @@ public class omniWheelsFieldOrientation extends OpMode {
                     } else if (ballsCaptured == 3) {
                         thirdBallIsGreen = isGreen;
                     }
-                    sortingState = SortingState.WAIT_FOR_X;
+                    sortingState = SortingState.WAITING_TO_SPIN;
+                    sortDelayTimer.reset();
                 }
                 break;
-            case WAIT_FOR_X:
-                // Waiting for user to press 'X'
+            case WAITING_TO_SPIN:
+                if (sortDelayTimer.seconds() >= 0.2) {
+                    bench.setServoRot2(0.5);
+                    bench.setServoRot3(0.5);
+                    runtime.reset();
+                    ballSpinnerRunning = true;
+                    sortingState = SortingState.WAIT_FOR_SPIN_FINISH;
+                }
                 break;
             case WAIT_FOR_SPIN_FINISH:
                 if (!ballSpinnerRunning) {
                     if (ballsCaptured >= 3) {
-                        resetColorSorting();
+                        sortingState = SortingState.SORTING_COMPLETE;
                     } else {
                         sortingState = SortingState.CAPTURE_BALL;
                     }
                 }
+                break;
+            case SORTING_COMPLETE:
+                // Do nothing, wait for reset
                 break;
         }
 
@@ -420,14 +416,13 @@ public class omniWheelsFieldOrientation extends OpMode {
 
         telemetry.addData("ColorPatern", colorPatern);
 
-
-        //RotServo top spinner
+        // RotServo top spinner with manual override for AprilTag tracking
         if (gamepad1.dpad_left) {
-            bench.setServoRot1(-1.0);
-        } else if (gamepad1.dpad_right) {
             bench.setServoRot1(1.0);
+        } else if (gamepad1.dpad_right) {
+            bench.setServoRot1(-1.0);
         } else {
-            bench.setServoRot1(0);
+            bench.setServoRot1(trackingPower);
         }
 
         //throw angle on the top adjustable
@@ -475,9 +470,9 @@ public class omniWheelsFieldOrientation extends OpMode {
         xPreviouslyPressed = xCurrentlyPressed;
         bPreviouslyPressed = bCurrentlyPressed;
         yPreviouslyPressed = yCurrentlyPressed;
-        aPreviouslyPressed = aCurrentlyPressed;
+        aPreviouslyPressed = aPreviouslyPressed;
         dpad_upPreviouslyPressed = dpad_upCurrentlyPressed;
-        dpad_downPreviouslyPressed = dpad_downPreviouslyPressed;
+        dpad_downPreviouslyPressed = dpad_downCurrentlyPressed;
         rightStickButtonPreviouslyPressed = rightStickButtonCurrentlyPressed;
 
 
@@ -541,57 +536,64 @@ public class omniWheelsFieldOrientation extends OpMode {
      * Add telemetry about AprilTag detections.
      * Displays X, Y, Z coordinates and distance from the AprilTag in centimeters.
      */
-    private void telemetryAprilTag() {
-
+    private double processAprilTags() {
         List<AprilTagDetection> currentDetections = aprilTag.getDetections();
         telemetry.addData("# AprilTags Detected", currentDetections.size());
 
+        double servoPower = 0;
+        boolean targetFound = false;
+
         if (currentDetections.isEmpty()) {
             distance_cm = 0;
+        } else {
+            for (AprilTagDetection detection : currentDetections) {
+                if (detection.metadata != null) {
+                    if (TARGET_APRILTAG_ID == -1 || detection.id == TARGET_APRILTAG_ID) {
+                        if (!targetFound) { // Track the first valid target
+                            targetFound = true;
+                            // Calculate the error from the center of the camera view
+                            double error = detection.center.x - (CAMERA_WIDTH / 2.0);
+                            // Apply proportional control
+                            servoPower = -error * KP_TRACKING;
+                            // Clamp the servo power
+                            servoPower = Math.max(-1.0, Math.min(1.0, servoPower));
+                        }
+                    }
+
+                    telemetry.addLine(String.format("\n==== (ID %d) %s", detection.id, detection.metadata.name));
+
+                    double x_inches = detection.ftcPose.x;
+                    double y_inches = detection.ftcPose.y;
+                    double z_inches = detection.ftcPose.z;
+
+                    double x_cm = x_inches * 2.54;
+                    double y_cm = y_inches * 2.54;
+                    double z_cm = z_inches * 2.54;
+
+                    double distance_inches = Math.sqrt(x_inches * x_inches + y_inches * y_inches + z_inches * z_inches);
+                    distance_cm = distance_inches * 2.54;
+
+                    telemetry.addLine(String.format("X: %6.1f cm (Right)", x_cm));
+                    telemetry.addLine(String.format("Y: %6.1f cm (Forward)", y_cm));
+                    telemetry.addLine(String.format("Z: %6.1f cm (Up)", z_cm));
+                    telemetry.addLine(String.format("Distance: %6.1f cm", distance_cm));
+                    telemetry.addLine(String.format("Range (Y): %6.1f cm", detection.ftcPose.range * 2.54));
+                    telemetry.addLine(String.format("Pitch: %6.1f deg", detection.ftcPose.pitch));
+                    telemetry.addLine(String.format("Roll: %6.1f deg", detection.ftcPose.roll));
+                    telemetry.addLine(String.format("Yaw: %6.1f deg", detection.ftcPose.yaw));
+
+                } else {
+                    telemetry.addLine(String.format("\n==== (ID %d) Unknown", detection.id));
+                    telemetry.addLine(String.format("Center %6.0f %6.0f   (pixels)", detection.center.x, detection.center.y));
+                }
+            }
         }
 
-        // Step through the list of detections and display info for each one.
-        for (AprilTagDetection detection : currentDetections) {
-            if (detection.metadata != null) {
-                telemetry.addLine(String.format("\n==== (ID %d) %s", detection.id, detection.metadata.name));
+        if (!targetFound) {
+            servoPower = 0; // Stop servo if no target is found
+        }
+        telemetry.addData("Servo Power", servoPower);
 
-                // FTC SDK provides measurements in inches, convert to centimeters
-                // 1 inch = 2.54 cm
-                double x_inches = detection.ftcPose.x;
-                double y_inches = detection.ftcPose.y;
-                double z_inches = detection.ftcPose.z;
-
-                // Convert to centimeters
-                double x_cm = x_inches * 2.54;
-                double y_cm = y_inches * 2.54;
-                double z_cm = z_inches * 2.54;
-
-                // Calculate distance from AprilTag using 3D distance formula
-                // Distance = sqrt(x^2 + y^2 + z^2)
-                double distance_inches = Math.sqrt(x_inches * x_inches + y_inches * y_inches + z_inches * z_inches);
-                distance_cm = distance_inches * 2.54;
-
-                // Display X, Y, Z coordinates in centimeters
-                telemetry.addLine(String.format("X: %6.1f cm (Right)", x_cm));
-                telemetry.addLine(String.format("Y: %6.1f cm (Forward)", y_cm));
-                telemetry.addLine(String.format("Z: %6.1f cm (Up)", z_cm));
-
-                // Display distance prominently
-                telemetry.addLine(String.format("Distance: %6.1f cm", distance_cm));
-                telemetry.addLine(String.format("Range (Y): %6.1f cm", detection.ftcPose.range * 2.54));
-
-                // Display orientation information
-                telemetry.addLine(String.format("Pitch: %6.1f deg", detection.ftcPose.pitch));
-                telemetry.addLine(String.format("Roll: %6.1f deg", detection.ftcPose.roll));
-                telemetry.addLine(String.format("Yaw: %6.1f deg", detection.ftcPose.yaw));
-
-            } else {
-                telemetry.addLine(String.format("\n==== (ID %d) Unknown", detection.id));
-                telemetry.addLine(String.format("Center %6.0f %6.0f   (pixels)", detection.center.x, detection.center.y));
-            }
-        }   // end for() loop
-
-        // Add "key" information to telemetry
         if (currentDetections.isEmpty()) {
             telemetry.addLine("\nNo AprilTags detected. Make sure:");
             telemetry.addLine("1. Webcam is connected and configured as 'Webcam 1'");
@@ -604,6 +606,6 @@ public class omniWheelsFieldOrientation extends OpMode {
             telemetry.addLine("Z = Up (+) / Down (-) distance (cm)");
             telemetry.addLine("Distance = 3D distance from camera to tag (cm)");
         }
-
+        return servoPower;
     }   // end method telemetryAprilTag()
 }
