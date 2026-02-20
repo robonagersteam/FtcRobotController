@@ -43,7 +43,7 @@ public class mainTeleOp extends OpMode {
     double forward, strafe, rotate;
     double RtSpeed;
     double TopAngle;
-    double distance_cm = 0;
+
     double distance = 0;
 
     int colorPatern;
@@ -354,7 +354,7 @@ public class mainTeleOp extends OpMode {
                 telemetry.addData("Ta", llResult.getTa());
                 telemetry.addData("BotPose", botpose.toString());
                 telemetry.addData("Yaw" , botpose.getOrientation().getYaw(AngleUnit.DEGREES));
-                telemetry.addData("Distance (cm)", distance_cm);
+                telemetry.addData("Distance (cm)", distance);
             }
         }
 
