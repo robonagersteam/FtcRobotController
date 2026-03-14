@@ -11,6 +11,9 @@ public class colorTest {
     public NormalizedColorSensor colorSensor2;
     public NormalizedColorSensor colorSensor3;
     private final float gain = 2;
+    public NormalizedRGBA colors1;
+    public NormalizedRGBA colors2;
+    public NormalizedRGBA colors3;
 
     public void init(HardwareMap hwMap) {
         colorSensor1 = hwMap.get(NormalizedColorSensor.class, "color_sensor1");
@@ -57,5 +60,11 @@ public class colorTest {
 
         // Purple hue is typically between 200 and 300
         return (saturation > 0.2 && value > 0.05 && hue > 180 && hue < 300);
+
+    }
+    public void update() {
+        if (colorSensor1 != null) colors1 = colorSensor1.getNormalizedColors();
+        if (colorSensor2 != null) colors2 = colorSensor2.getNormalizedColors();
+        if (colorSensor3 != null) colors3 = colorSensor3.getNormalizedColors();
     }
 }

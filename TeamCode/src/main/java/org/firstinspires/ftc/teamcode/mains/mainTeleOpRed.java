@@ -1,18 +1,13 @@
 package org.firstinspires.ftc.teamcode.mains;
 
 
-import static com.sun.tools.doclint.Entity.or;
-
 import static org.firstinspires.ftc.teamcode.ColorSensor.diffPatern.ShootingState.STEP_2_LAUNCHER_ON;
 
 import com.qualcomm.hardware.limelightvision.LLResult;
 import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.hardware.limelightvision.LLResultTypes;
-import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
-import com.qualcomm.robotcore.hardware.DcMotorEx;
-import com.qualcomm.robotcore.hardware.IMU;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
@@ -39,10 +34,10 @@ public class mainTeleOpRed extends OpMode {
     ballIntake Intake = new ballIntake();
     colorTest colorSensors = new colorTest();
 
-    diffPatern randomShoot = new diffPatern();
-    gpp3 gpp = new gpp3();
-    pgp2 pgp = new pgp2();
-    ppg1 ppg = new ppg1();
+    diffPatern randomShoot;
+    gpp3 gpp;
+    pgp2 pgp;
+    ppg1 ppg;
 
     ballCount ballCount = new ballCount();
     distanceCam distanceCam = new distanceCam();
@@ -50,6 +45,9 @@ public class mainTeleOpRed extends OpMode {
     Lift lift = new Lift();
 
     private ElapsedTime shootingTimer = new ElapsedTime();
+
+    private ElapsedTime intakeTimer = new ElapsedTime();
+
 
     double forward, strafe, rotate;
     double RtSpeed;
@@ -65,13 +63,14 @@ public class mainTeleOpRed extends OpMode {
     private Limelight3A limelight;
 
     // --- AprilTag Tracking PID (Tuned for REV Core Hex Motor) ---
-    private static final double KP_TRACKING = -0.060; // Slightly lower KP
-    private static final double KI_TRACKING = -0.003; 
-    private static final double KD_TRACKING = -0.040; // Increased KD for damping
-    private static final double MIN_TRACKING_POWER = 0.07;
+    private static final double KP_TRACKING = -0.0406;
+    private static final double KI_TRACKING = -0.003;
+    private static final double KD_TRACKING = -0.120;
+    private static final double MIN_TRACKING_POWER = 0.05;
     private double lastError = 0;
     private double totalError = 0;
     private double trackingPower = 0;
+    private double txFiltered = 0;
 
     // State variables for single-press logic
     private boolean dpad_upPreviouslyPressed = false;
@@ -82,19 +81,7 @@ public class mainTeleOpRed extends OpMode {
     private boolean secondBallIsGreen;
     private boolean thirdBallIsGreen;
 
-    // --- Automatic Shooting State ---
-    private enum ShootingState {
-        IDLE,
-        STEP_1_SPIN_TO_BALL,
-        STEP_1_CORRECTION,
-        STEP_2_LAUNCHER_ON,
-        STEP_3_KICK_1_START,
-        STEP_4_KICK_1_END,
-        STEP_5_SPIN_TO_BALL_2,
-        STEP_5_CORRECTION,
-        STEP_10_KICK_3_END
-    }
-    private ShootingState shootingState = ShootingState.IDLE;
+    public diffPatern.ShootingState shootingState = diffPatern.ShootingState.IDLE;
 
 
     @Override
@@ -108,13 +95,20 @@ public class mainTeleOpRed extends OpMode {
         distanceCam.init(hardwareMap);
         lift.init(hardwareMap);
         colorSensors.init(hardwareMap);
-        ppg.init(hardwareMap);
-        pgp.init(hardwareMap);
-        gpp.init(hardwareMap);
 
         ballCount.resetColor();
 
-        TopAngle = 0.5;
+        randomShoot = new diffPatern(bench, Lancer);
+
+        gpp = new gpp3(bench, colorSensors);
+        ppg = new ppg1(bench, colorSensors);
+        pgp = new pgp2(bench, colorSensors);
+
+        ballCount.getPurpleCount();
+        ballCount.getGreenCount();
+        ballCount.getTotalCount();
+
+        TopAngle = 0.3;
         RtSpeed = 0.5;
 
         limelight = hardwareMap.get(Limelight3A.class, "limelight");
@@ -128,14 +122,14 @@ public class mainTeleOpRed extends OpMode {
 
     @Override
     public void loop() {
-        // Field relative drive
+        // Robot centric drive
         forward = -gamepad1.left_stick_y;
-        strafe = gamepad1.left_stick_x;
+        this.strafe = gamepad1.left_stick_x;
         rotate = gamepad1.right_stick_x;
 
         LLResult llResult = limelight.getLatestResult();
 
-        drive.driveFieldRelative(forward, strafe, rotate);
+        drive.drive(forward, strafe, rotate);
 
         if (gamepad1.options){
             drive.resetYaw();
@@ -168,18 +162,28 @@ public class mainTeleOpRed extends OpMode {
             }
         }
         // --- Automatic Shooting Sequence ---
-        if (ballCount.getPurpleCount() == 2 && ballCount.getGreenCount() == 1 && shootingState == ShootingState.IDLE && rightStickButtonCurrentlyPressed && !rightStickButtonPreviouslyPressed) {
-            if (colorPatern == 1) {
-                ppg.currentState = ppg1.State.IDLE_1;
-            } else if (colorPatern == 2) {
-                pgp.currentState = pgp2.State.IDLE_2;
-            } else if (colorPatern == 3) {
-                gpp.currentState = gpp3.State.IDLE_3;
-            }
-        } else if (ballCount.getPurpleCount() != 2 && ballCount.getGreenCount() != 1 && shootingState == ShootingState.IDLE && rightStickButtonCurrentlyPressed && !rightStickButtonPreviouslyPressed
-        || ballCount.getTotalCount() !=3 && shootingState == ShootingState.IDLE && rightStickButtonCurrentlyPressed && !rightStickButtonPreviouslyPressed) {
-            randomShoot.shootingState = STEP_2_LAUNCHER_ON;
-        }else {
+        boolean isAutoShooting = (ppg.currentState != ppg1.State.IDLE_1 ||
+                pgp.currentState != pgp2.State.IDLE_2 ||
+                gpp.currentState != gpp3.State.IDLE_3 ||
+                randomShoot.shootingState != diffPatern.ShootingState.NOTHING);
+
+        ballCount.updateCount();
+        colorSensors.update();
+        ballCount.getPurpleCount();
+        ballCount.getGreenCount();
+        ballCount.getTotalCount();
+        ppg.update();
+        pgp.update();
+        gpp.update();
+        randomShoot.update();
+        if (ballCount.getPurpleCount() == 2 && ballCount.getGreenCount() == 1 && !isAutoShooting && rightStickButtonCurrentlyPressed && !rightStickButtonPreviouslyPressed) {
+            if (colorPatern == 1) ppg.currentState = ppg1.State.SCANNING_1;
+            else if (colorPatern == 2) pgp.currentState = pgp2.State.SCANNING_2;
+            else if (colorPatern == 3) gpp.currentState = gpp3.State.SCANNING_3;
+        } else if (ballCount.getPurpleCount() != 2 && ballCount.getGreenCount() != 1 && shootingState == diffPatern.ShootingState.IDLE && rightStickButtonCurrentlyPressed && !rightStickButtonPreviouslyPressed
+        || ballCount.getTotalCount() !=3 && shootingState == diffPatern.ShootingState.IDLE && rightStickButtonCurrentlyPressed && !rightStickButtonPreviouslyPressed) {
+            randomShoot.shootingState = diffPatern.ShootingState.STEP_2_LAUNCHER_ON;
+        } else if (!isAutoShooting)  {
                 //Manual Controls
                 if ((gamepad1.x || gamepad2.x)) {
                     bench.setServo2(0.8);
@@ -204,15 +208,13 @@ public class mainTeleOpRed extends OpMode {
                 }
 
 
-                //ballLauncer & adjustableLauncer
-                llResult = limelight.getLatestResult();
-                if (llResult !=null && llResult.isValid()) {
-                    Lancer.setLauncherPower(RtSpeed * -1);
-                } else if (gamepad1.right_trigger > 0.5) {
-                    Lancer.setLauncherPower(RtSpeed * -1);
-                } else {
-                    Lancer.setLauncherPower((RtSpeed / 2) * -1);
-                }
+        }
+        //ballLauncer & adjustableLauncer
+        llResult = limelight.getLatestResult();
+        if (llResult !=null && llResult.isValid() || gamepad1.right_trigger > 0.5 || isAutoShooting) {
+            Lancer.setLauncherPower(RtSpeed * -1);
+        } else {
+            Lancer.setLauncherPower((RtSpeed / 2) * -1);
         }
 
         //limelight logic using drive.imu
@@ -227,32 +229,37 @@ public class mainTeleOpRed extends OpMode {
         if (llResult !=null && llResult.isValid()) {
             double tx = llResult.getTx();
             
-            if (Math.abs(tx) > 2) {
-                double errorChange = tx - lastError;
-                totalError = Math.max(-50, Math.min(50, totalError + tx)); // Windup protection
+            // Apply low-pass filter to smooth out noise and reduce wiggling
+            txFiltered = (tx * 0.4) + (txFiltered * 0.6);
+
+            if (Math.abs(txFiltered) > 2) {
+                double errorChange = txFiltered - lastError;
+                totalError = Math.max(-50, Math.min(50, totalError + txFiltered)); // Windup protection
                 
-                trackingPower = (tx * KP_TRACKING) + (totalError * KI_TRACKING) + (errorChange * KD_TRACKING);
+                double pidPower = (txFiltered * KP_TRACKING) + (totalError * KI_TRACKING) + (errorChange * KD_TRACKING);
                 
-                // Overcome motor static friction
-                trackingPower += Math.signum(trackingPower) * MIN_TRACKING_POWER;
+                // Add friction compensation jump
+                trackingPower = pidPower + (Math.signum(pidPower) * MIN_TRACKING_POWER);
             } else {
                 totalError = 0;
                 trackingPower = 0;
             }
             
-            lastError = tx;
+            lastError = txFiltered;
             distance = getDistance(llResult.getTa());
 
             telemetry.addData("Distance (cm)", distance);
-            telemetry.addData("Tx", llResult.getTx());
+            telemetry.addData("Tx Raw", tx);
+            telemetry.addData("Tx Filtered", txFiltered);
             telemetry.addData("Ta", llResult.getTa());
         } else {
             // Keep trackingPower if we are shooting to handle temporary tag loss
-            if (shootingState == ShootingState.IDLE) {
+            if (shootingState == diffPatern.ShootingState.IDLE) {
                 trackingPower = 0;
             }
             lastError = 0;
             totalError = 0;
+            txFiltered = 0;
         }
 
 
@@ -308,12 +315,16 @@ public class mainTeleOpRed extends OpMode {
 
 
         //Intake
-        if (intakeCamDistance < 25) {
+        if (intakeCamDistance > 25) {
+            intakeTimer.reset();
+        }
+
+        if (gamepad1.left_bumper || ballCount.getTotalCount() ==3 || intakeTimer.seconds() >= 3) {
+            Intake.ballIntake.setPower(-0.5);
+        } else if (intakeCamDistance < 25) {
             Intake.ballIntake.setPower(0.5);
         } else if (gamepad1.left_trigger > 0.5) {
             Intake.ballIntake.setPower(0.5);
-        } else if (gamepad1.left_bumper) {
-            Intake.ballIntake.setPower(-0.5);
         } else {
             Intake.ballIntake.setPower(0.2);
         }
@@ -332,6 +343,8 @@ public class mainTeleOpRed extends OpMode {
         telemetry.addData("Robot Yaw", robotYaw);
         telemetry.addData("Turret Power", trackingPower);
 
+        telemetry.addData("intaketimer seconds", intakeTimer.seconds());
+
         // RPM Telemetry
         double ticksPerSecond = Lancer.ballLauncher.getVelocity();
         double revolutionsPerSecond = ticksPerSecond / LAUNCHER_TICKS_PER_REVOLUTION;
@@ -339,10 +352,10 @@ public class mainTeleOpRed extends OpMode {
         telemetry.addData("Launcher RPM", "%.2f", rpm);
 
         // Color Sensor Telemetry
-        telemetry.addLine("--- Color Sensors ---");
-        telemetry.addData("Ball 1 Green", firstBallIsGreen);
-        telemetry.addData("Ball 2 Green", secondBallIsGreen);
-        telemetry.addData("Ball 3 Green", thirdBallIsGreen);
+        telemetry.addData("Green Count", ballCount.getGreenCount());
+        telemetry.addData("Purple Count", ballCount.getPurpleCount());
+        telemetry.addData("Total Count", ballCount.getTotalCount());
+        telemetry.addData("shooting", isAutoShooting);
 
         telemetry.update();
     }

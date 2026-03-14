@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.auto;
 
 import com.qualcomm.hardware.limelightvision.LLResult;
 import com.qualcomm.hardware.limelightvision.Limelight3A;
+import com.qualcomm.hardware.limelightvision.LLResultTypes;
 import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
@@ -10,7 +11,12 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.YawPitchRollAngles;
+import org.firstinspires.ftc.teamcode.ColorSensor.ballCount;
 import org.firstinspires.ftc.teamcode.ColorSensor.colorTest;
+import org.firstinspires.ftc.teamcode.ColorSensor.diffPatern;
+import org.firstinspires.ftc.teamcode.ColorSensor.gpp3;
+import org.firstinspires.ftc.teamcode.ColorSensor.pgp2;
+import org.firstinspires.ftc.teamcode.ColorSensor.ppg1;
 import org.firstinspires.ftc.teamcode.camera.distanceCam;
 import org.firstinspires.ftc.teamcode.mechanics.ballIntake;
 import org.firstinspires.ftc.teamcode.mechanics.ballLancer;
@@ -18,13 +24,20 @@ import org.firstinspires.ftc.teamcode.mechanics.topSpinner;
 import org.firstinspires.ftc.teamcode.movement.OmniWheelsTest;
 import org.firstinspires.ftc.teamcode.servoTests.servoExample;
 
-@Autonomous(name = "mainAuto")
+@Autonomous(name = "autoTopLeft")
 public class autoTopLeftMap extends OpMode {
     OmniWheelsTest drive = new OmniWheelsTest();
     servoExample bench = new servoExample();
     ballLancer Lancer = new ballLancer();
     ballIntake Intake = new ballIntake();
     colorTest colorSensors = new colorTest();
+
+    // Field declarations
+    ppg1 ppg;
+    pgp2 pgp;
+    gpp3 gpp;
+    diffPatern randomShoot;
+    ballCount ballCount = new ballCount();
 
     distanceCam distanceCam = new distanceCam();
     topSpinner topSpinner = new topSpinner();
@@ -37,13 +50,14 @@ public class autoTopLeftMap extends OpMode {
     private IMU imu;
 
     double RtSpeed = 0.3;
-    double TopAngle = 0.5;
+    double TopAngle = 0.8;
     double distance = 0;
+    int colorPatern = 0;
 
     // --- AprilTag Tracking PID (Tuned for REV Core Hex Motor) ---
-    private static final double KP_TRACKING = -0.060;
-    private static final double KI_TRACKING = -0.003;
-    private static final double KD_TRACKING = -0.040;
+    private static final double KP_TRACKING = -0.040;
+    private static final double KI_TRACKING = -0.001;
+    private static final double KD_TRACKING = -0.0120;
     private static final double MIN_TRACKING_POWER = 0.05;
     private double lastError = 0;
     private double totalError = 0;
@@ -69,33 +83,7 @@ public class autoTopLeftMap extends OpMode {
         DONE
     }
 
-    private enum ShootingState {
-        IDLE,
-        STEP_1_SPIN_TO_BALL,
-        STEP_1_CORRECTION,
-        STEP_2_LAUNCHER_ON,
-        STEP_3_KICK_1_START,
-        STEP_4_KICK_1_END,
-        STEP_5_SPIN_TO_BALL_2,
-        STEP_5_CORRECTION,
-        STEP_10_KICK_3_END
-    }
-
-    private enum InitialShootingState {
-        IDLE,
-        STEP_1_SPIN_TO_BALL,
-        STEP_1_CORRECTION,
-        STEP_2_LAUNCHER_ON,
-        STEP_3_KICK_1_START,
-        STEP_4_KICK_1_END,
-        STEP_5_SPIN_TO_BALL_2,
-        STEP_5_CORRECTION,
-        STEP_10_KICK_3_END
-    }
-
     private AutoState currentState = AutoState.STATE_0_INITIAL_SHOOT;
-    private ShootingState shootingState = ShootingState.IDLE;
-    private InitialShootingState initialShootingState = InitialShootingState.IDLE;
     private boolean shootingTriggered = false;
 
     @Override
@@ -107,6 +95,12 @@ public class autoTopLeftMap extends OpMode {
         topSpinner.init(hardwareMap);
         distanceCam.init(hardwareMap);
         colorSensors.init(hardwareMap);
+        
+        // Initialize these after hardware init to avoid null components
+        ppg = new ppg1(bench, colorSensors);
+        pgp = new pgp2(bench, colorSensors);
+        gpp = new gpp3(bench, colorSensors);
+        randomShoot = new diffPatern(bench, Lancer);
 
         initAprilTag();
 
@@ -120,22 +114,20 @@ public class autoTopLeftMap extends OpMode {
         stateTime.reset();
         shootingTimer.reset();
         currentState = AutoState.STATE_0_INITIAL_SHOOT;
-        shootingState = ShootingState.IDLE;
-        initialShootingState = InitialShootingState.IDLE;
         shootingTriggered = false;
         
         // Reset IMU at start of auto
         drive.resetYaw();
-        imu.resetYaw();
 
         bench.setServo2(0);
         bench.setServo4(0.8);
         bench.setServo3(0.8);
+        ballCount.resetColor();
     }
 
     @Override
     public void loop() {
-        // Limelight / AprilTag Tracking Logic (Full PID for Core Hex Motor)
+        // Limelight / AprilTag Tracking Logic
         double trackingPower = 0.0;
         YawPitchRollAngles orientation = imu.getRobotYawPitchRollAngles();
         double robotYaw = orientation.getYaw(AngleUnit.DEGREES);
@@ -145,14 +137,19 @@ public class autoTopLeftMap extends OpMode {
         if (llResult != null && llResult.isValid()) {
             double tx = llResult.getTx();
             
-            if (Math.abs(tx) > 0.5) { // 0.5 degree deadband
+            // Detect AprilTag for color pattern
+            java.util.List<LLResultTypes.FiducialResult> fiducials = llResult.getFiducialResults();
+            for (LLResultTypes.FiducialResult fr : fiducials) {
+                if (fr.getFiducialId() == 23) colorPatern = 1;
+                else if (fr.getFiducialId() == 22) colorPatern = 2;
+                else if (fr.getFiducialId() == 21) colorPatern = 3;
+            }
+
+            if (Math.abs(tx) > 1.5) {
                 double errorChange = tx - lastError;
                 totalError += tx;
-                totalError = Math.max(-50, Math.min(50, totalError)); // Windup protection
-                
+                totalError = Math.max(-50, Math.min(50, totalError));
                 trackingPower = (tx * KP_TRACKING) + (totalError * KI_TRACKING) + (errorChange * KD_TRACKING);
-                
-                // Overcome motor static friction
                 trackingPower += Math.signum(trackingPower) * MIN_TRACKING_POWER;
             } else {
                 totalError = 0;
@@ -165,14 +162,14 @@ public class autoTopLeftMap extends OpMode {
                 RtSpeed = 0.45;
                 TopAngle = 0.8;
             } else if (distance > 88 && distance < 116) {
-                RtSpeed = 0.475;
-                TopAngle = 0.65;
+                RtSpeed = 0.5;
+                TopAngle = 0.7;
             } else if (distance > 116 && distance < 152) {
-                RtSpeed = 0.525;
-                TopAngle = 0.5;
-            } else if (distance > 152 && distance < 193) {
                 RtSpeed = 0.55;
-                TopAngle = 0.5;
+                TopAngle = 0.55;
+            } else if (distance > 152 && distance < 193) {
+                RtSpeed = 0.65;
+                TopAngle = 0.4;
             }
             bench.setServo0(TopAngle);
         } else {
@@ -180,8 +177,20 @@ public class autoTopLeftMap extends OpMode {
             totalError = 0;
         }
 
-        // Apply tracking with the 180-degree limits defined in topSpinner
         topSpinner.setPowerWithLimits(-trackingPower);
+
+        // Update Color Sensors and sorting logic
+        colorSensors.update();
+        ballCount.updateCount();
+        ppg.update();
+        pgp.update();
+        gpp.update();
+        randomShoot.update();
+
+        boolean isAutoShooting = (ppg.currentState != ppg1.State.IDLE_1) ||
+                (pgp.currentState != pgp2.State.IDLE_2) ||
+                (gpp.currentState != gpp3.State.IDLE_3) ||
+                (randomShoot.shootingState != diffPatern.ShootingState.IDLE && randomShoot.shootingState != diffPatern.ShootingState.NOTHING);
 
         // --- Main Autonomous State Machine ---
         switch (currentState) {
@@ -189,30 +198,31 @@ public class autoTopLeftMap extends OpMode {
                 drive.driveFieldRelative(0, 0, 0);
                 if (!shootingTriggered) {
                     shootingTimer.reset();
-                    initialShootingState = InitialShootingState.STEP_2_LAUNCHER_ON;
+                    triggerShooting();
                     shootingTriggered = true;
-                } else if (initialShootingState == InitialShootingState.IDLE) {
+                } else if (!isAutoShooting && shootingTimer.seconds() > 2.0) {
                     newState(AutoState.STATE_1_FORWARD);
                 }
                 break;
 
             case STATE_1_FORWARD:
                 drive.driveFieldRelative(0, -0.55, 0);
-                if (stateTime.seconds() >= 2) {
+                if (stateTime.seconds() >= 1.6) {
                     newState(AutoState.STATE_2_STRAFE_RIGHT);
                 }
                 break;
 
             case STATE_2_STRAFE_RIGHT:
-                drive.driveFieldRelative(0.5, 0, 0);
-                if (stateTime.seconds() >= 1.5) {
+                drive.driveFieldRelative(0.75, 0, 0);
+                if (stateTime.seconds() >= 1.4) {
+                    drive.driveFieldRelative(0, 0, 0);
                     newState(AutoState.STATE_3_SHOOT);
                 }
                 break;
 
             case STATE_3_SHOOT:
-                drive.driveFieldRelative(-0.5, 0, 0);
-                if (stateTime.seconds() > 1.2) {
+                drive.driveFieldRelative(-0.75, 0, 0);
+                if (stateTime.seconds() > 0.7) {
                     newState(AutoState.STATE_4_STRAFE_LEFT);
                 }
                 break;
@@ -229,9 +239,9 @@ public class autoTopLeftMap extends OpMode {
                 drive.driveFieldRelative(0, 0, 0);
                 if (!shootingTriggered) {
                     shootingTimer.reset();
-                    shootingState = ShootingState.STEP_2_LAUNCHER_ON;
+                    triggerShooting();
                     shootingTriggered = true;
-                } else if (shootingState == ShootingState.IDLE) {
+                } else if (!isAutoShooting && shootingTimer.seconds() > 2.0) {
                     newState(AutoState.STATE_6_ROTATE_CCW);
                 }
                 break;
@@ -239,21 +249,22 @@ public class autoTopLeftMap extends OpMode {
 
             case STATE_6_ROTATE_CCW:
                 drive.driveFieldRelative(0, -0.55, 0);
-                if (stateTime.seconds() > 2.) {
+                if (stateTime.seconds() > 1.8) {
                     newState(AutoState.STATE_7_DIAGONAL_1);
                 }
                 break;
 
             case STATE_7_DIAGONAL_1:
-                drive.driveFieldRelative(0.5, 0, 0);
-                if (stateTime.seconds() > 1.5) {
+                drive.driveFieldRelative(0.75, 0, 0);
+                if (stateTime.seconds() > 1.4) {
+                    drive.driveFieldRelative(0, 0, 0);
                     newState(AutoState.STATE_8_DIAGONAL_2);
                 }
                 break;
 
             case STATE_8_DIAGONAL_2:
-                drive.driveFieldRelative(-0.5, 0, 0);
-                if (stateTime.seconds() > 1) {
+                drive.driveFieldRelative(-0.75, 0, 0);
+                if (stateTime.seconds() > 0.7) {
                     newState(AutoState.STATE_9_SPIN_STOP);
                 }
                 break;
@@ -271,23 +282,23 @@ public class autoTopLeftMap extends OpMode {
                 drive.driveFieldRelative(0, 0, 0);
                 if (!shootingTriggered) {
                     shootingTimer.reset();
-                    shootingState = ShootingState.STEP_2_LAUNCHER_ON;
+                    triggerShooting();
                     shootingTriggered = true;
-                } else if (shootingState == ShootingState.IDLE) {
+                } else if (!isAutoShooting && shootingTimer.seconds() > 2.0) {
                     newState(AutoState.STATE_11);
                 }
                 break;
 
             case STATE_11:
-                drive.driveFieldRelative(0.5, 0, 0);
+                drive.driveFieldRelative(0.8, 0, 0);
                 if (stateTime.seconds() > 1.0) {
                     newState(AutoState.STATE_12);
                 }
                 break;
 
             case STATE_12:
-                drive.driveFieldRelative(-0.5, 0, 0);
-                if (stateTime.seconds() > 1.0) {
+                drive.driveFieldRelative(-0.8, 0, 0);
+                if (stateTime.seconds() > 0.6) {
                     newState(AutoState.STATE_13);
                 }
                 break;
@@ -296,9 +307,9 @@ public class autoTopLeftMap extends OpMode {
                 drive.driveFieldRelative(0, 0, 0);
                 if (!shootingTriggered) {
                     shootingTimer.reset();
-                    shootingState = ShootingState.STEP_2_LAUNCHER_ON;
+                    triggerShooting();
                     shootingTriggered = true;
-                } else if (shootingState == ShootingState.IDLE) {
+                } else if (!isAutoShooting && shootingTimer.seconds() > 2.0) {
                     newState(AutoState.DONE);
                 }
                 break;
@@ -308,146 +319,6 @@ public class autoTopLeftMap extends OpMode {
                 Lancer.setLauncherPower(0);
                 Intake.ballIntake.setPower(0);
                 break;
-        }
-
-        // --- Initial Automatic Shooting Sequence ---
-        if (initialShootingState != InitialShootingState.IDLE) {
-            switch (initialShootingState) {
-                case STEP_2_LAUNCHER_ON:
-                    Lancer.setLauncherPower(RtSpeed * -1);
-                    if (shootingTimer.seconds() >= 0.8) {
-                        shootingTimer.reset();
-                        initialShootingState = InitialShootingState.STEP_1_SPIN_TO_BALL;
-                    }
-                    break;
-
-                case STEP_1_SPIN_TO_BALL:
-                    bench.setServo2(0.8);
-                    if (shootingTimer.seconds() >= 0.5 && bench.getServo2() >= 0.7) {
-                        initialShootingState = InitialShootingState.STEP_1_CORRECTION;
-                        shootingTimer.reset();
-                    }
-                    break;
-
-                case STEP_1_CORRECTION:
-                    bench.setServo2(0);
-                    if (shootingTimer.seconds() >= 0.5) {
-                        initialShootingState = InitialShootingState.STEP_3_KICK_1_START;
-                        shootingTimer.reset();
-                    }
-                    break;
-
-                case STEP_3_KICK_1_START:
-                    bench.setServo3(0.2);
-                    if (shootingTimer.seconds() >= 0.5) {
-                        initialShootingState = InitialShootingState.STEP_4_KICK_1_END;
-                        shootingTimer.reset();
-                    }
-                    break;
-
-                case STEP_4_KICK_1_END:
-                    bench.setServo3(0.8);
-                    if (shootingTimer.seconds() >= 0.5) {
-                        initialShootingState = InitialShootingState.STEP_5_SPIN_TO_BALL_2;
-                        shootingTimer.reset();
-                    }
-                    break;
-
-                case STEP_5_SPIN_TO_BALL_2:
-                    bench.setServo4(0.3);
-                    if (shootingTimer.seconds() >= 0.5) {
-                        initialShootingState = InitialShootingState.STEP_5_CORRECTION;
-                        shootingTimer.reset();
-                    }
-                    break;
-
-                case STEP_5_CORRECTION:
-                    bench.setServo4(0.8);
-                    if (shootingTimer.seconds() >= 0.5) {
-                        initialShootingState = InitialShootingState.STEP_10_KICK_3_END;
-                        shootingTimer.reset();
-                    }
-                    break;
-
-                case STEP_10_KICK_3_END:
-                    bench.setServo0(-0.15);
-                    Lancer.setLauncherPower(0);
-                    bench.setServo2(0);
-                    bench.setServo3(0.8);
-                    bench.setServo4(0.8);
-                    initialShootingState = InitialShootingState.IDLE;
-                    break;
-            }
-        }
-
-        // --- Automatic Shooting Sequence ---
-        if (shootingState != ShootingState.IDLE) {
-            switch (shootingState) {
-                case STEP_2_LAUNCHER_ON:
-                    Lancer.setLauncherPower(RtSpeed * -1);
-                    if (shootingTimer.seconds() >= 0.3) {
-                        shootingTimer.reset();
-                        shootingState = ShootingState.STEP_1_SPIN_TO_BALL;
-                    }
-                    break;
-
-                case STEP_1_SPIN_TO_BALL:
-                    bench.setServo2(0.8);
-                    if (shootingTimer.seconds() >= 0.5 && bench.getServo2() >= 0.7) {
-                        shootingState = ShootingState.STEP_1_CORRECTION;
-                        shootingTimer.reset();
-                    }
-                    break;
-
-                case STEP_1_CORRECTION:
-                    bench.setServo2(0);
-                    if (shootingTimer.seconds() >= 0.5) {
-                        shootingState = ShootingState.STEP_3_KICK_1_START;
-                        shootingTimer.reset();
-                    }
-                    break;
-
-                case STEP_3_KICK_1_START:
-                    bench.setServo3(0.2);
-                    if (shootingTimer.seconds() >= 0.5) {
-                        shootingState = ShootingState.STEP_4_KICK_1_END;
-                        shootingTimer.reset();
-                    }
-                    break;
-
-                case STEP_4_KICK_1_END:
-                    bench.setServo3(0.8);
-                    if (shootingTimer.seconds() >= 0.5) {
-                        shootingState = ShootingState.STEP_5_SPIN_TO_BALL_2;
-                        shootingTimer.reset();
-                    }
-                    break;
-
-                case STEP_5_SPIN_TO_BALL_2:
-                    bench.setServo4(0.3);
-                    if (shootingTimer.seconds() >= 0.5) {
-                        shootingState = ShootingState.STEP_5_CORRECTION;
-                        shootingTimer.reset();
-                    }
-                    break;
-
-                case STEP_5_CORRECTION:
-                    bench.setServo4(0.8);
-                    if (shootingTimer.seconds() >= 0.5) {
-                        shootingState = ShootingState.STEP_10_KICK_3_END;
-                        shootingTimer.reset();
-                    }
-                    break;
-
-                case STEP_10_KICK_3_END:
-                    bench.setServo0(-0.15);
-                    Lancer.setLauncherPower(0);
-                    bench.setServo2(0);
-                    bench.setServo3(0.8);
-                    bench.setServo4(0.8);
-                    shootingState = ShootingState.IDLE;
-                    break;
-            }
         }
 
         // --- Intake Logic (Works like mainTeleOp all the time) ---
@@ -461,20 +332,32 @@ public class autoTopLeftMap extends OpMode {
         }
 
         telemetry.addData("Current State", currentState);
-        telemetry.addData("Shooting State", shootingState);
-        telemetry.addData("Initial Shooting State", initialShootingState);
-        telemetry.addData("Distance", "%.2f cm", distance);
-        telemetry.addData("Robot Yaw", "%.2f", robotYaw);
-        telemetry.addData("Tracking Power", "%.3f", trackingPower);
-        telemetry.addData("State Time", "%.2f", stateTime.seconds());
-        telemetry.addData("Total Runtime", "%.2f", runtime.seconds());
+        telemetry.addData("Auto Shooting", isAutoShooting);
+        telemetry.addData("Green Count", ballCount.getGreenCount());
+        telemetry.addData("Purple Count", ballCount.getPurpleCount());
+
+        telemetry.addData("RtSpeed", RtSpeed);
+        telemetry.addData("TopAngle", TopAngle);
+
         telemetry.update();
     }
 
     private void newState(AutoState nextState) {
         currentState = nextState;
         stateTime.reset();
-        shootingTriggered = false; // Allow shooting in the next state if needed
+        shootingTriggered = false;
+    }
+
+    private void triggerShooting() {
+        Lancer.setLauncherPower(RtSpeed * -1);
+
+        if (ballCount.getTotalCount() > 1) {
+            if (colorPatern == 1) ppg.currentState = ppg1.State.SCANNING_1;
+            else if (colorPatern == 2) pgp.currentState = pgp2.State.SCANNING_2;
+            else if (colorPatern == 3) gpp.currentState = gpp3.State.SCANNING_3;
+        } else {
+            randomShoot.shootingState = diffPatern.ShootingState.STEP_2_LAUNCHER_ON;
+        }
     }
 
     public double getDistance(double ta) {
